@@ -1,3 +1,9 @@
+## v1.1.4.1 (egao1980 fork)
+
+Changes relative to [v1.1.4](#v114)
+
+* Fix surrogate pairs past plane 1 decoding to the wrong code point (`logior` → `+`); drop when upstream merges the fix
+
 ## v1.1.4
 
 Changes relative to [v1.1.3](#v113)
