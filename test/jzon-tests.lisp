@@ -243,6 +243,49 @@
             :for code := (+ #x10000 (ash (- hi #xD800) 10))
             :do (is (= code (char-code (char (parse (format nil "\"\\u~4,'0X\\uDC00\"" hi)) 0))))))
 
+(defun lone-surrogate-string (&rest codes)
+  "The string a lone surrogate escape decodes to: its code point where the Lisp has
+such characters, else U+FFFD."
+  (map 'string (lambda (code) (or (code-char code) (code-char #xFFFD))) codes))
+
+(test parse-lone-high-surrogate
+      (is (string= (lone-surrogate-string #xD800) (parse "\"\\uD800\"")))
+      (is (string= (lone-surrogate-string #xDBFF) (parse "\"\\udbff\"")))
+      (is (string= (lone-surrogate-string #x61 #xD83D #x2E #x2E #x2E) (parse "\"a\\ud83d...\"")))
+      (is (string= (lone-surrogate-string #xD800 #x41) (parse "\"\\uD800\\u0041\"")))
+      (is (string= (lone-surrogate-string #xD800 #x0A) (parse "\"\\uD800\\n\"")))
+      (is (string= (lone-surrogate-string #xD800 #x22) (parse "\"\\uD800\\\"\"")))
+      (is (string= (lone-surrogate-string #xD800 #xD800) (parse "\"\\uD800\\uD800\"")))
+      (is (string= (concatenate 'string (lone-surrogate-string #xD800) (string (code-char #x1D11E)))
+                   (parse "\"\\uD800\\uD834\\uDD1E\"")))
+      (is (equalp (vector (lone-surrogate-string #xD83D) 1) (parse "[\"\\uD83D\", 1]"))))
+
+(test parse-lone-low-surrogate
+      (is (string= (lone-surrogate-string #xDC00) (parse "\"\\uDC00\"")))
+      (is (string= (lone-surrogate-string #xDFFF #x41) (parse "\"\\uDFFF\\u0041\"")))
+      (is (string= (lone-surrogate-string #xDD1E #xD834) (parse "\"\\uDD1E\\uD834\""))))
+
+(test parse-lone-surrogate-object-key
+      (is (equal (list (lone-surrogate-string #xD83D))
+                 (loop :for key :being :the :hash-keys :of (parse "{\"\\uD83D\": 1}")
+                       :collect key))))
+
+(test parse-lone-surrogate-still-rejects-bad-escapes
+      (signals (json-parse-error) (parse "[\"\\uD800\\u\"]"))
+      (signals (json-parse-error) (parse "[\"\\uD800\\u1\"]"))
+      (signals (json-parse-error) (parse "[\"\\uD800\\u1x\"]"))
+      (signals (json-parse-error) (parse "[\"\\uD834\\uDd\"]"))
+      (signals (json-parse-error) (parse "[\"\\uD800\\x\"]"))
+      (signals (json-eof-error) (parse "[\"\\uD800\\\"]")))
+
+(test stringify-escapes-lone-surrogates
+      ;; Only where the Lisp has surrogate characters.
+      (when (code-char #xD800)
+        (is (string= "\"a\\uD83D.\"" (stringify (lone-surrogate-string #x61 #xD83D #x2E))))
+        (is (string= "\"\\uDC00\"" (stringify (lone-surrogate-string #xDC00))))
+        (is (string= (lone-surrogate-string #x61 #xD83D #x2E)
+                     (parse (stringify (lone-surrogate-string #x61 #xD83D #x2E)))))))
+
 (test parses-arrays
   (is (equalp #() (parse "[]")))
   (is (equalp #(1 2 3) (parse "[1, 2, 3]"))))

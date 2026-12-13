@@ -1,3 +1,10 @@
+## v1.1.4.2 (egao1980 fork)
+
+Changes relative to [v1.1.4.1](#v1141-egao1980-fork)
+
+* `parse` accepts a lone surrogate escape (`\uD83D` with no low half after it, or a lone `\uDC00`): it keeps the code point where the Lisp has surrogate characters (SBCL), as `JSON.parse` and Python `json.loads` do, else U+FFFD
+* `stringify` writes surrogate characters as `\uXXXX` escapes, as `JSON.stringify` does, so the output is valid UTF-8
+
 ## v1.1.4.1 (egao1980 fork)
 
 Changes relative to [v1.1.4](#v114)
