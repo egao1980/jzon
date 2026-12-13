@@ -1,3 +1,10 @@
+## v1.1.4.4 (egao1980 fork)
+
+Changes relative to [v1.1.4.3](#v1143-egao1980-fork)
+
+* ABCL (`char-code-limit` #x10000): a code point past U+FFFF reads as its UTF-16 surrogate pair of characters, as Java strings hold it, instead of a character with the high bits dropped. Covers `\uD834\uDD1E` escapes, raw 4-octet UTF-8 in octet vectors, binary streams and pathnames (read as octets there: ABCL's UTF-8 file streams mangle them). Other Lisps unchanged.
+* `stringify` keeps writing surrogate characters as `\uXXXX`, so on ABCL a pair goes out as its escaped pair and parses back to the same string
+
 ## v1.1.4.3 (egao1980 fork)
 
 Changes relative to [v1.1.4.2](#v1142-egao1980-fork)

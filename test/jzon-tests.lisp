@@ -233,15 +233,41 @@
 (test parse-0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005
   (is (= (bits-double-float #x0000000000000001) (parse "0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005"))))
 
+(defun code-point-string (&rest codes)
+  "The string of the code points `codes'. Where characters are UTF-16 code units
+(ABCL), a code point past `char-code-limit' is its surrogate pair."
+  (with-output-to-string (s)
+    (dolist (code codes)
+      (if (< code char-code-limit)
+          (write-char (code-char code) s)
+          (let ((offset (- code #x10000)))
+            (write-char (code-char (+ #xD800 (ash offset -10))) s)
+            (write-char (code-char (+ #xDC00 (logand offset #x3FF))) s))))))
+
+(defun string-code-points (string)
+  "The code points of `string', a surrogate pair joined where characters are
+UTF-16 code units (ABCL)."
+  (loop :with i := 0
+        :while (< i (length string))
+        :collect (let ((c (char-code (char string i)))
+                       (n (and (< (1+ i) (length string)) (char-code (char string (1+ i))))))
+                   (incf i)
+                   (if (and (< char-code-limit #x110000) (<= #xD800 c #xDBFF) n (<= #xDC00 n #xDFFF))
+                       (progn (incf i) (+ #x10000 (ash (- c #xD800) 10) (- n #xDC00)))
+                       c))))
+
+(defun octets (&rest octets)
+  (coerce octets '(simple-array (unsigned-byte 8) (*))))
+
 (test parse-g-clef
-  (is (string= #.(string (code-char #x1D11E)) (parse "\"\\uD834\\uDD1E\""))))
+      (is (string= (code-point-string #x1D11E) (parse "\"\\uD834\\uDD1E\""))))
 
 (test parse-surrogate-pairs-past-plane-1
-      (is (string= #.(string (code-char #x20000)) (parse "\"\\uD840\\uDC00\"")))
-      (is (string= #.(string (code-char #x10FFFF)) (parse "\"\\uDBFF\\uDFFF\"")))
+      (is (string= (code-point-string #x20000) (parse "\"\\uD840\\uDC00\"")))
+      (is (string= (code-point-string #x10FFFF) (parse "\"\\uDBFF\\uDFFF\"")))
       (loop :for hi :from #xD800 :to #xDBFF
             :for code := (+ #x10000 (ash (- hi #xD800) 10))
-            :do (is (= code (char-code (char (parse (format nil "\"\\u~4,'0X\\uDC00\"" hi)) 0))))))
+            :do (is (equal (list code) (string-code-points (parse (format nil "\"\\u~4,'0X\\uDC00\"" hi)))))))
 
 (defun lone-surrogate-string (&rest codes)
   "The string a lone surrogate escape decodes to: its code point where the Lisp has
@@ -256,7 +282,7 @@ such characters, else U+FFFD."
       (is (string= (lone-surrogate-string #xD800 #x0A) (parse "\"\\uD800\\n\"")))
       (is (string= (lone-surrogate-string #xD800 #x22) (parse "\"\\uD800\\\"\"")))
       (is (string= (lone-surrogate-string #xD800 #xD800) (parse "\"\\uD800\\uD800\"")))
-      (is (string= (concatenate 'string (lone-surrogate-string #xD800) (string (code-char #x1D11E)))
+      (is (string= (concatenate 'string (lone-surrogate-string #xD800) (code-point-string #x1D11E))
                    (parse "\"\\uD800\\uD834\\uDD1E\"")))
       (is (equalp (vector (lone-surrogate-string #xD83D) 1) (parse "[\"\\uD83D\", 1]"))))
 
@@ -285,6 +311,56 @@ such characters, else U+FFFD."
         (is (string= "\"\\uDC00\"" (stringify (lone-surrogate-string #xDC00))))
         (is (string= (lone-surrogate-string #x61 #xD83D #x2E)
                      (parse (stringify (lone-surrogate-string #x61 #xD83D #x2E)))))))
+
+(test parse-astral-escaped-pairs
+      ;; One character, or the surrogate pair where characters are UTF-16 code units (ABCL).
+      (let ((clef (code-point-string #x1D11E))
+            (grin (code-point-string #x1F600)))
+        (is (string= clef (parse "\"\\uD834\\uDD1E\"")))
+        (is (string= grin (parse "\"\\ud83d\\ude00\"")))
+        (is (string= (code-point-string #x61 #x1D11E #x62 #x1F600)
+                     (parse "\"a\\uD834\\uDD1Eb\\uD83D\\uDE00\"")))
+        (is (equal (list #x1D11E #x1F600) (string-code-points (parse "\"\\uD834\\uDD1E\\uD83D\\uDE00\""))))
+        (is (equal (list clef) (hash-table-keys (parse "{\"\\uD834\\uDD1E\": 1}"))))
+        (is (eql 2 (gethash grin (parse "{\"\\uD83D\\uDE00\": 2}"))))))
+
+(test parse-astral-raw-utf-8
+      (let ((clef-grin (code-point-string #x1D11E #x1F600))
+            (in (octets #x22 #xF0 #x9D #x84 #x9E #xF0 #x9F #x98 #x80 #x22)))
+        (is (string= clef-grin (parse in)))
+        (is (string= clef-grin (parse (not-simple in))))
+        (is (string= clef-grin (parse (flexi-streams:make-in-memory-input-stream in))))
+        (is (string= clef-grin (parse (clef-grin-string-input))))
+        (is (equal (list clef-grin)
+                   (hash-table-keys (parse (octets #x7B #x22 #xF0 #x9D #x84 #x9E #xF0 #x9F #x98 #x80 #x22 #x3A #x31 #x7D)))))
+        (is (equal (list #x61 #x1F600 #x62) (string-code-points (parse (octets #x22 #x61 #xF0 #x9F #x98 #x80 #x62 #x22)))))
+        (uiop:with-temporary-file (:pathname p)
+          (with-open-file (out p :direction :output :if-exists :supersede :element-type '(unsigned-byte 8))
+            (write-sequence in out))
+          (is (string= clef-grin (parse p))))))
+
+(defun clef-grin-string-input ()
+  "A JSON string holding U+1D11E U+1F600 as raw characters."
+  (concatenate 'string "\"" (code-point-string #x1D11E #x1F600) "\""))
+
+(test astral-round-trip
+      (let ((s (code-point-string #x61 #x1D11E #x1F600 #x7A)))
+        (is (string= s (parse (stringify s))))
+        (is (equal (list s) (hash-table-keys (parse (stringify (ph s 1))))))
+        ;; Full-range Lisps write the character, UTF-16 ones (ABCL) the escaped pair:
+        ;; their streams cannot encode a surrogate character.
+        (is (string= (if (< char-code-limit #x110000)
+                         "\"\\uD834\\uDD1E\""
+                         (concatenate 'string "\"" (code-point-string #x1D11E) "\""))
+                     (stringify (code-point-string #x1D11E))))
+        (let ((out (flexi-streams:with-output-to-sequence (o) (stringify s :stream o))))
+          (is (string= s (parse out)))
+          ;; Valid UTF-8: no encoded surrogate (#xED #xA0-#xBF).
+          (is (loop :for i :from 0 :below (1- (length out))
+                    :never (and (= #xED (aref out i)) (<= #xA0 (aref out (1+ i)))))))
+        (uiop:with-temporary-file (:pathname p)
+          (stringify s :stream p)
+          (is (string= s (parse p))))))
 
 (test parses-arrays
   (is (equalp #() (parse "[]")))
@@ -379,14 +455,16 @@ such characters, else U+FFFD."
       "Decimal number in inner object"))
 
 (test unicode-chars
-  (is (equalp (ph "λlambda" "💩poop")
-              (parse "{\"\\u03BBlambda\":\"\\ud83d\\udca9poop\"}")))
+      ;; U+1F4A9 built from its code point: ABCL misreads a 4-octet UTF-8 literal in source.
+      (let ((poo (code-point-string #x1F4A9)))
+        (is (equalp (ph "λlambda" (concatenate 'string poo "poop"))
+                    (parse "{\"\\u03BBlambda\":\"\\ud83d\\udca9poop\"}")))
 
-  (is (equalp (ph "lambdaλ" "poop💩")
-              (parse "{\"lambda\\u03BB\":\"poop\\ud83d\\udca9\"}")))
+        (is (equalp (ph "lambdaλ" (concatenate 'string "poop" poo))
+                    (parse "{\"lambda\\u03BB\":\"poop\\ud83d\\udca9\"}")))
 
-  (is (equalp (ph "lambdaλlambda" "poop💩poop")
-              (parse "{\"lambda\\u03BBlambda\":\"poop\\ud83d\\udca9poop\"}"))))
+        (is (equalp (ph "lambdaλlambda" (concatenate 'string "poop" poo "poop"))
+                    (parse "{\"lambda\\u03BBlambda\":\"poop\\ud83d\\udca9poop\"}")))))
 
 (test signals-eof-in-unicode-escape
   (signals json-eof-error (parse "\"\\ud83d\\udca"))
@@ -525,14 +603,14 @@ such characters, else U+FFFD."
   (is (= 42 (parse (span "42moregarbage" :end 2))))
   (is (= 42 (parse (span "garbage42moregarbage" :start 7 :end 9))))
   (is (string= "hello" (parse (span "garbage\"hello\"moregarbage" :start 7 :end 14))))
-  (is (string= "Poop:💩" (parse (span "garbage\"Poop:\\uD83D\\uDCA9\"moregarbage" :start 7 :end 26)))))
+  (is (string= (concatenate 'string "Poop:" (code-point-string #x1F4A9)) (parse (span "garbage\"Poop:\\uD83D\\uDCA9\"moregarbage" :start 7 :end 26)))))
 
 (test parse-accepts-string-span
   (is (= 42 (parse (span (not-simple "garbage42") :start 7))))
   (is (= 42 (parse (span (not-simple "42moregarbage") :end 2))))
   (is (= 42 (parse (span (not-simple "garbage42moregarbage") :start 7 :end 9))))
   (is (string= "hello" (parse (span (not-simple "garbage\"hello\"moregarbage") :start 7 :end 14))))
-  (is (string= "Poop:💩" (parse (span (not-simple "garbage\"Poop:\\uD83D\\uDCA9\"moregarbage") :start 7 :end 26)))))
+  (is (string= (concatenate 'string "Poop:" (code-point-string #x1F4A9)) (parse (span (not-simple "garbage\"Poop:\\uD83D\\uDCA9\"moregarbage") :start 7 :end 26)))))
 
 (test parse-accepts-simple-octet-vector-span
   (is (= 42 (parse (span (flexi-streams:string-to-octets "garbage42" :external-format :utf-8) :start 7))))
