@@ -270,7 +270,7 @@ see `json-atom'"
  A \\u high surrogate followed by a \\u low surrogate decodes to one code point.
  A lone surrogate, high or low, decodes as `%code-unit-char'."
   (declare (type function step pos))
-  (declare (type (and string (not simple-string)) string-accum))
+  (declare (type (and (vector character) (not simple-array)) string-accum))
   (declare (type (integer 1 (#.array-dimension-limit)) max-string-length))
   (labels ((interpret (char step pos)
              "A character, or the UTF-16 code unit of a \\u escape."

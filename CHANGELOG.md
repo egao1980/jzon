@@ -1,3 +1,9 @@
+## v1.1.4.3 (egao1980 fork)
+
+Changes relative to [v1.1.4.2](#v1142-egao1980-fork)
+
+* Fix a full WARNING compiling `%read-json-string` on SBCL 2.6.7 x86-64 (string accumulator declared `(vector character)`)
+
 ## v1.1.4.2 (egao1980 fork)
 
 Changes relative to [v1.1.4.1](#v1141-egao1980-fork)
