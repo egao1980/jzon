@@ -255,27 +255,25 @@ see `json-atom'"
                        (ash (or (digit-char-p (or (%step step) (%raise 'json-eof-error pos "Unexpected end of input reading unicode escape code in string")) 16)
                                 (%raise 'json-parse-error pos "Non-digit in unicode escape code in string"))
                             0))))
-    (let ((code-point (%read-code-point)))
-      (code-char
-       (if (<= #xD800 code-point #xDBFF)
-         (let ((hi code-point))
-           (let ((c (or (%step step) (%raise 'json-eof-error pos "Unexpected end of input reading low surrogate pair in string"))))
-              (unless (char= #\\ c) (%raise 'json-parse-error pos "Expecting \\u after high surrogate pair, found '~A'" c)))
-           (let ((c (or (%step step) (%raise 'json-eof-error pos "Unexpected end of input reading low surrogate pair in string"))))
-              (unless (char= #\u c) (%raise 'json-parse-error pos "Expecting \\u after high surrogate pair, found '\\~A'" c)))
-           (let ((lo (%read-code-point)))
-             (unless (<= #xDC00 lo #xDFFF)
-               (%raise 'json-parse-error pos "Unexpected UTF-16 surrogate pair: ~4,'0X and ~4,'0X" hi lo))
-             (+ #x10000 (ash (- hi #xD800) 10) (- lo #xDC00))))
-         code-point)))))
+    (%read-code-point)))
+
+(declaim (inline %code-unit-char))
+(defun %code-unit-char (code)
+  "The character for the UTF-16 code unit `code'.
+ A lone surrogate keeps its code point where the Lisp has such characters, as
+ JavaScript and Python do; elsewhere it becomes U+FFFD."
+  (or (code-char code) (code-char #xFFFD)))
 
 (defun %read-json-string (step pos string-accum max-string-length base-string-p)
   "Reads a JSON string step-wise using `step' until an unescaped double-quote.
- Returns a `simple-string' representing the string."
+ Returns a `simple-string' representing the string.
+ A \\u high surrogate followed by a \\u low surrogate decodes to one code point.
+ A lone surrogate, high or low, decodes as `%code-unit-char'."
   (declare (type function step pos))
   (declare (type (and string (not simple-string)) string-accum))
   (declare (type (integer 1 (#.array-dimension-limit)) max-string-length))
   (labels ((interpret (char step pos)
+             "A character, or the UTF-16 code unit of a \\u escape."
              (cond
                ((char= #\\ char)
                 (let ((escaped (%step step)))
@@ -293,20 +291,30 @@ see `json-atom'"
                 (%raise 'json-parse-error pos "Unexpected control character in string '~A' (~A)" char (char-name char)))
                (t char))))
     (declare (inline interpret))
-    (loop :for next :of-type character := (or (%step step) (%raise 'json-eof-error pos "Encountered end of input inside string constant"))
-          :until (char= #.(char "\"" 0) next)
-          :do
-             (when (= (fill-pointer string-accum) max-string-length)
-               (%raise-limit 'json-parse-limit-error pos max-string-length "Maximum string length exceeded"))
-             (let ((interpreted (interpret next step pos)))
-               (vector-push-extend interpreted string-accum)
-               (when (and base-string-p (not (typep interpreted 'base-char)))
-                 (setf base-string-p nil)))
-          :finally (return (if (zerop (fill-pointer string-accum))
-                             ""
-                             (if base-string-p
-                               (make-array (fill-pointer string-accum) :element-type 'base-char :initial-contents string-accum)
-                               (make-array (fill-pointer string-accum) :element-type 'character :initial-contents string-accum)))))))
+    (let ((high nil))
+      ;; The high surrogate code unit last pushed, while it may still start a pair.
+      (declare (type (or null (integer #xD800 #xDBFF)) high))
+      (loop :for next :of-type character := (or (%step step) (%raise 'json-eof-error pos "Encountered end of input inside string constant"))
+            :until (char= #.(char "\"" 0) next)
+            :do
+               (let ((interpreted (interpret next step pos)))
+                 (if (and high (integerp interpreted) (<= #xDC00 interpreted #xDFFF))
+                     ;; Low half of a pair: replace the high half pushed before it.
+                     (setf (aref string-accum (1- (fill-pointer string-accum)))
+                           (code-char (+ #x10000 (ash (- high #xD800) 10) (- interpreted #xDC00)))
+                           high nil)
+                     (let ((char (if (integerp interpreted) (%code-unit-char interpreted) interpreted)))
+                       (setf high (and (integerp interpreted) (<= #xD800 interpreted #xDBFF) interpreted))
+                       (when (= (fill-pointer string-accum) max-string-length)
+                         (%raise-limit 'json-parse-limit-error pos max-string-length "Maximum string length exceeded"))
+                       (vector-push-extend char string-accum)
+                       (when (and base-string-p (not (typep char 'base-char)))
+                         (setf base-string-p nil)))))
+            :finally (return (if (zerop (fill-pointer string-accum))
+                                 ""
+                                 (if base-string-p
+                                     (make-array (fill-pointer string-accum) :element-type 'base-char :initial-contents string-accum)
+                                     (make-array (fill-pointer string-accum) :element-type 'character :initial-contents string-accum))))))))
 
 (defun %read-json-number (step c)
   "Reads an RFC 8259 number, starting with `c'."
@@ -1380,7 +1388,8 @@ see `close-writer'"
               (write-char #\t stream))
              (t
               (cond
-                ((%control-char-p c)
+                ;; Lone surrogates as \uXXXX, as JSON.stringify does: valid UTF-8 out.
+                ((or (%control-char-p c) (<= #xD800 (char-code c) #xDFFF))
                  (format stream "\\u~4,'0X" (char-code c)))
                 (t
                  (write-char c stream))))))
