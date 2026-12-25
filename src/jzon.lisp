@@ -416,8 +416,11 @@ see `json-atom'"
       (go parse-exp-loop))))
 
 (defun %calc-pos (step n)
-  "Calculate line, column numbers by `step' ping through the input `n' times."
-  (declare (type (integer 1) n))
+  "Calculate line, column numbers by `step' ping through the input `n' times.
+Nothing read yet (`n' 0, as at the end of empty input): line 1, column 0."
+  (declare (type (integer 0) n))
+  (when (zerop n)
+    (return-from %calc-pos (values 1 0)))
   (loop :with line :of-type (integer 1)  := 1
         :with col :of-type (integer 1) := 1
         :for p :from 0 :below (1- n)

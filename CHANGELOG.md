@@ -1,3 +1,10 @@
+## v1.1.4.5 (egao1980 fork)
+
+Changes relative to [v1.1.4.4](#v1144-egao1980-fork)
+
+* `(parse "")` signals `json-eof-error`, not a `TYPE-ERROR` (upstream Zulu-Inuoe/jzon#92, from `develop`)
+* The same for empty octet vectors and empty streams: `%calc-pos` gives line 1, column 0 when nothing was read
+
 ## v1.1.4.4 (egao1980 fork)
 
 Changes relative to [v1.1.4.3](#v1143-egao1980-fork)

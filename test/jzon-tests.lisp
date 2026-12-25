@@ -405,6 +405,16 @@ such characters, else U+FFFD."
   (signals (json-eof-error) (parse "{"))
   (signals (json-eof-error) (parse "{\"x\": 1, \"y\": 2")))
 
+(test parses-empty-input-eof
+  "Empty input of every source kind is an EOF error at line 1, column 0."
+  (dolist (in (list ""
+                    (make-array 0 :element-type 'character :adjustable t :fill-pointer 0)
+                    (make-array 0 :element-type '(unsigned-byte 8))
+                    (make-array 0 :element-type '(unsigned-byte 8) :adjustable t)))
+    (signals (json-eof-error) (parse in)))
+  (signals (json-eof-error) (parse (make-string-input-stream "")))
+  (signals (json-eof-error) (parse (flexi-streams:make-in-memory-input-stream #()))))
+
 (test parses-objects-disallows-trailing-comma
   (signals (json-parse-error) (parse "{\"x\": 1, \"y\": 2,}")))
 
